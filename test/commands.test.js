@@ -170,3 +170,22 @@ test('ordinary investigation publication rechecks dispatch authority, consent an
     assert.ok(!denied.calls.some(call=>call.method!=='GET'),kind);
   }
 }));
+
+test('an explanatory comment ending in /ai-fix is accepted and its complete text is rechecked',async()=>{
+  const env=envFor('/tmp'),body='このrepoのセキュリティーの監査をして\n/ai-fix\n\n';
+  assert.equal(isCommand(eventFor(body),env,'/ai-fix'),true);
+  assert.equal(await requireCommand(github(body),eventFor(body),env,'/ai-fix'),2);
+  await assert.rejects(requireCommand(github(body,{body:'変更しました\n/ai-fix'}),eventFor(body),env,'/ai-fix'));
+  for(const invalid of ['説明\n/ai-fix\n/ai-fix','説明\n/ai-investigate\n/ai-fix','説明\n> /ai-fix','~~~\n/ai-fix\n~~~','説明\n/ai-fix now'])assert.equal(isCommand(eventFor(invalid),env,'/ai-fix'),false,invalid);
+});
+test('new ai-fix comments repeatedly prepare an old Issue after an earlier failed execution',()=>fixture(async({env})=>{
+  const body='このrepoのセキュリティーの監査をして\n/ai-fix';
+  for(const id of [123,124]){
+    await writeFile('event.json',JSON.stringify({...eventFor(body),comment:{...eventFor(body).comment,id}}));
+    const gh=github(body),request=gh.request;
+    gh.request=async(path,...args)=>request(path.replace('/issues/comments/124','/issues/comments/123'),...args);
+    await prepareFix(env,gh);
+    assert.equal(JSON.parse(await readFile('.work/fix-bundle.json')).targets[0].number,2);
+    await rm('.work/fix-bundle.json');
+  }
+}));

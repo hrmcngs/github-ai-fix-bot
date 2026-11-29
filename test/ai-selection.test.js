@@ -45,3 +45,11 @@ test('AI selection changes fingerprints and existing PR matching',()=>{
   const pr={body:'Header\n'+selectionMarker(all)};
   assert.equal(sameAI(pr,all),true);assert.equal(sameAI(pr,cfg),false);assert.equal(sameAI({body:'legacy'},all),false);
 });
+
+test('multiline ai-fix options come only from the command line, not explanatory prose',()=>{
+  const event={comment:{body:'説明 --ai other --reference\n/ai-fix --ai codex --no-reference'}};
+  const env={GITHUB_EVENT_NAME:'issue_comment'};
+  assert.equal(commandMatches(event.comment.body,'/ai-fix'),true);
+  assert.equal(chooseAI(cfg,event,env).provider,'codex');
+  assert.equal(referenceChoice(event,env,cfg),false);
+});
