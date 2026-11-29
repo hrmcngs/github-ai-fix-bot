@@ -246,3 +246,10 @@ test('Tokyo failures expose only safe categories, never raw transport or respons
     await assert.rejects(tokyo('x',key,async()=>{throw new Error('secret transport message',{cause:{code:cause}});}),e=>e.code==='NETWORK'&&e.diagnostic===diagnostic&&!e.message.includes('secret'));
   }
 });
+
+test('Tokyo rejects invalid requests without calling HTTP 400 a transport failure or disclosing its body',async()=>{
+  for(const [status,body,code]of [[400,{message:'private key and input echo'},'REQUEST'],[422,{},'REQUEST'],[413,{},'INPUT_LIMIT'],[400,{error:{code:'api_key_expired'}},'AUTH'],[400,{code:'input_too_long'},'INPUT_LIMIT'],[400,{error:'quota_exceeded'},'LIMIT'],[400,{code:'constructor'},'REQUEST']]){
+    await assert.rejects(tokyo('x','fixture-key',async()=>Response.json(body,{status})),e=>e.code===code&&e.diagnostic===`HTTP_${status}`&&!e.message.includes('private'));
+  }
+  await assert.rejects(tokyo('x','fixture-key',async()=>new Response('x'.repeat(5000),{status:400})),e=>e.code==='REQUEST');
+});

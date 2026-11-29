@@ -34,7 +34,7 @@ async function json(file, limit=1000000) {
 }
 async function save(file,data) { await mkdir('.work',{recursive:true});await writeFile(file,JSON.stringify(data),{mode:0o600}); }
 async function summary(text,env) { if(env.GITHUB_STEP_SUMMARY)await appendFile(env.GITHUB_STEP_SUMMARY,`${text}\n\n`); }
-const generationCode=code=>['AUTH','LIMIT','NETWORK','RUNTIME','CONFIG','OUTPUT','INTERNAL'].includes(code)?code:'OUTPUT';
+const generationCode=code=>['AUTH','LIMIT','NETWORK','REQUEST','INPUT_LIMIT','RUNTIME','CONFIG','OUTPUT','INTERNAL'].includes(code)?code:'OUTPUT';
 function generationFailure(code,diagnostic){const error=new SafeError(generationCode(code));error.phase='generation';if(typeof diagnostic==='string'&&/^(?:HTTP_[45]\d{2}|TIMEOUT|DNS|TLS|CONNECTION)$/.test(diagnostic))error.diagnostic=diagnostic;return error;}
 function safeReason(error) {
   let text=error instanceof SafeError && error.validation ? validationFailure(error.validation) : reasons[error?.code] || messages[error?.code] || instructions;
