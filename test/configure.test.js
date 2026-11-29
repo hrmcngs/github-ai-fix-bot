@@ -44,3 +44,9 @@ test('configure updates config atomically, tolerates no package and refuses syml
     assert.deepEqual(JSON.parse(await readFile(outside,'utf8')),raw);
   }finally{await rm(root,{recursive:true,force:true});}
 });
+
+test('audit setup preserves the explicit read-only audit scope',()=>{
+  const next=settings(raw,{provider:'tokyo',mode:'manual',securityAudit:true});
+  assert.equal(next.securityAudit.enabled,true);
+  assert.deepEqual(next.securityAudit.include,raw.securityAudit.include);
+});

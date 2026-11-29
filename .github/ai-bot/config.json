@@ -1,6 +1,8 @@
 {
   "mode": "manual",
-  "autoReview": { "enabled": false },
+  "autoReview": {
+    "enabled": false
+  },
   "referencePreviousPRs": true,
   "provider": "tokyo",
   "models": {
@@ -54,6 +56,12 @@
     ]
   },
   "securityAudit": {
-    "enabled": false
+    "enabled": false,
+    "include": [
+      ".github/ai-bot/src/",
+      ".github/workflows/",
+      "scripts/",
+      "install.sh"
+    ]
   }
 }
