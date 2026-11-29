@@ -100,3 +100,5 @@ curl -fsSL https://raw.githubusercontent.com/hrmcngs/github-ai-fix-bot/main/inst
 - 失敗理由はIssueへの返信またはActionsのSummaryで確認できます。
 
 [詳細設定・権限・制約・トラブル対応](docs/guide.md)
+
+更新PRのタイトルには配布元コミットの件名、本文にはコミットメッセージ全文とリンクを転記します。AIによる要約はしません。

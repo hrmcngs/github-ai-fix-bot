@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {readFile,mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {SOURCE,STATE,MANIFEST,UPDATE_MARKER,manifest,installation,Upstream,release,scopedRelease,updateContext,updateError,checkUpdate,authorizeUpdate,updateFiles,applyUpdate,loadInstallation,authorizeAutomaticUpdate,updateStatus} from '../.github/ai-bot/src/updates.js';
+import {SOURCE,STATE,MANIFEST,UPDATE_MARKER,manifest,installation,Upstream,release,scopedRelease,updateContext,updateError,checkUpdate,authorizeUpdate,updateFiles,applyUpdate,loadInstallation,authorizeAutomaticUpdate,updateStatus,updateCommitDetails} from '../.github/ai-bot/src/updates.js';
 // Capture application logs: raw non-ASCII stdout can corrupt Node 22 test-runner frames.
 beforeEach(t=>{t.mock.method(console,'log',()=>{});});
 const old='a'.repeat(40),latest='b'.repeat(40),base='c'.repeat(40);
@@ -14,7 +14,7 @@ function sourceFixture(){
   const contents={[MANIFEST]:JSON.stringify({version:1,files:[MANIFEST,file,'.github/workflows/fix.yml','.github/ai-bot/config.json']}),[file]:'export const version=2;\n','.github/workflows/fix.yml':'name: Updated\n','.github/ai-bot/config.json':'{"keep":"settings"}'};
   const blobs=new Map(),tree=[];
   for(const [path,content]of Object.entries(contents)){const hash=gitHash(content);tree.push({path,type:'blob',mode:'100644',sha:hash,size:Buffer.byteLength(content)});blobs.set(hash,content);}
-  const calls=[];return{calls,tree,contents,request:async p=>{calls.push(p);if(p==='/commits/main')return{sha:latest};if(p.startsWith('/git/trees/'))return{tree};if(p.startsWith('/git/blobs/'))return{encoding:'base64',content:Buffer.from(blobs.get(p.split('/').at(-1))).toString('base64')};throw new Error('Unexpected source route');}};
+  const calls=[];return{calls,tree,contents,request:async p=>{calls.push(p);if(p===`/commits/${latest}`)return{sha:latest,commit:{message:'fix: source update\n\nOriginal details\n- preserved'}};if(p==='/commits/main')return{sha:latest};if(p.startsWith('/git/trees/'))return{tree};if(p.startsWith('/git/blobs/'))return{encoding:'base64',content:Buffer.from(blobs.get(p.split('/').at(-1))).toString('base64')};throw new Error('Unexpected source route');}};
 }
 function fixture({issues=[],role='write',closed=false,changedNotice=false,modified=false}={}){
   const source=sourceFixture();
@@ -68,7 +68,7 @@ test('update files preserve config and reject locally changed files and symlink 
 test('approved update creates a dedicated PR and replies without changing main or executing upstream',async()=>{
   const f=fixture();await applyUpdate(f.gh,f.gh,f.event,f.env,f.state,f.source);
   const writes=f.gh.calls.filter(c=>c.method!=='GET');
-  const pr=writes.find(c=>c.p.endsWith('/pulls'));assert.match(pr.body.head,/^ai-update\/issue-9-/);assert.equal(pr.body.base,'main');
+  const pr=writes.find(c=>c.p.endsWith('/pulls'));assert.match(pr.body.head,/^ai-update\/issue-9-/);assert.equal(pr.body.base,'main');assert.equal(pr.body.title,'fix: source update');assert.ok(pr.body.body.includes('Original details\n- preserved'));
   assert.ok(writes.some(c=>c.p.endsWith('/issues/9/comments')&&c.body.body.includes('/pull/15')));
   assert.ok(!writes.some(c=>c.p.endsWith('/merge')||c.p.includes('/dispatches')||c.method==='PATCH'));
   assert.ok(f.source.calls.every(p=>!p.includes('contents')));
@@ -300,4 +300,17 @@ test('update workflows do not receive AI keys and update-only bypasses investiga
   assert.ok(updateJob.includes("inputs.operation == 'update-only' || inputs.check_bot_updates"));
   assert.ok(!/secrets:|AI_API_KEY/.test(updateJob));
   assert.ok(selectJob.includes("inputs.operation != 'update-only'"));
+});
+
+test('update commit metadata is pinned and preserves the complete source message',async()=>{
+  const message='修正: 更新の詳細\n\n## 詳細\n- 変更そのまま\n';
+  const source={request:async path=>{assert.equal(path,`/commits/${latest}`);return{sha:latest,commit:{message}};}};
+  const result=await updateCommitDetails(source,latest);
+  assert.equal(result.title,'修正: 更新の詳細');assert.ok(result.details.includes(message));
+  await assert.rejects(updateCommitDetails({request:async()=>({sha:old,commit:{message}})},latest));
+  const long='あ'.repeat(300)+'\n\n全文';
+  const full=await updateCommitDetails({request:async()=>({sha:latest,commit:{message:long}})},latest);
+  assert.equal(full.title.length,256);assert.ok(full.details.includes(long));
+  const upstream=new Upstream(async()=>Response.json({}, {status:429}),async ref=>{assert.equal(ref,latest);return{commit:latest,message};});
+  assert.equal((await updateCommitDetails(upstream,latest)).title,result.title);
 });

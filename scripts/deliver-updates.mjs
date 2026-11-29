@@ -4,7 +4,7 @@ import {readFile,appendFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {GitHub,responseWithRetry,temporaryStatus} from '../.github/ai-bot/src/github.js';
 import {SafeError,number} from '../.github/ai-bot/src/core.js';
-import {SOURCE,STATE,Upstream,installation,release,scopedRelease,updateFiles} from '../.github/ai-bot/src/updates.js';
+import {SOURCE,STATE,Upstream,installation,release,scopedRelease,updateFiles,updateCommitDetails} from '../.github/ai-bot/src/updates.js';
 import {createLinkedProposal} from '../.github/ai-bot/src/proposals.js';
 const sha=value=>typeof value==='string'&&/^[a-f0-9]{40}$/.test(value);
 const repoName=value=>typeof value==='string'&&/^[\w.-]+\/[\w.-]+$/.test(value)&&value.split('/').every(part=>part!=='.'&&part!=='..');
@@ -114,6 +114,7 @@ export async function deliverOne(gh,source,latest,{scope,runId,appLogin,beforeWr
   if(prior.some(pr=>pr.state==='open'))return 'existing';
   if(prior.some(pr=>pr.state==='closed'))return 'closed';
   const files=await updateFiles(gh,state,next,source,base);
+  const commitDetails=await updateCommitDetails(source,next.commit);
   await beforeWrite();
   const fresh=await gh.request(gh.path());
   if(fresh.default_branch!==branch||fresh.archived||fresh.disabled||(await gh.request(refPath)).object?.sha!==base)throw new SafeError('STALE');
@@ -121,7 +122,7 @@ export async function deliverOne(gh,source,latest,{scope,runId,appLogin,beforeWr
   // second PR. The next line records its actual, potentially broader scope.
   const marker=`<!-- ai-bot-update-pr:${next.commit}:runtime -->\n<!-- ai-bot-app-scope:${scope} -->`;
   const id=createHash('sha256').update(next.commit+':app:'+scope).digest('hex');
-  await createLinkedProposal(gh,{kind:'update',runId,sha:base,id,base:branch,title:scope==='full'?'chore: update GitHub AI Bot':'chore: update GitHub AI Bot runtime',body:`${marker}\n\nBot本体のmainへのpushを受け、GitHub Appが自動作成しました。AI使用: なし。\n\n[配布元の変更](https://github.com/${SOURCE}/compare/${state.commit}...${next.commit})\n\n更新範囲: ${scope==='full'?'Bot本体と配布対象のActions定義':'Bot本体のみ'}。config.jsonとAPIキーは保持します。独自の変更は上書きしません。\n\n配布対象・導入記録・Git blobハッシュ・元ブランチを照合しています。上流コードやインストーラーは実行していません。人間による差分・CIのレビューが必要です。自動マージは行いません。`,files,notify:async()=>{}});
+  await createLinkedProposal(gh,{kind:'update',runId,sha:base,id,base:branch,title:commitDetails.title,body:`${marker}\n\n${commitDetails.details}\n\nBot本体のmainへのpushを受け、GitHub Appが自動作成しました。AI使用: なし。\n\n[配布元の変更](https://github.com/${SOURCE}/compare/${state.commit}...${next.commit})\n\n更新範囲: ${scope==='full'?'Bot本体と配布対象のActions定義':'Bot本体のみ'}。config.jsonとAPIキーは保持します。独自の変更は上書きしません。\n\n配布対象・導入記録・Git blobハッシュ・元ブランチを照合しています。上流コードやインストーラーは実行していません。人間による差分・CIのレビューが必要です。自動マージは行いません。`,files,notify:async()=>{}});
   return 'created';
 }
 export async function deliverUpdates(event,env=process.env,{app,sourceGH,upstream=new Upstream(),github}={}){
