@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {issueTarget} from '../.github/ai-bot/src/main.js';
 import {revisionMarker} from '../.github/ai-bot/src/proposal-state.js';
-import { fingerprint, SafeError } from '../.github/ai-bot/src/core.js';
+import { fingerprint, SafeError, isSecurityAuditRequest, auditAllowedPath, allowedPath, config } from '../.github/ai-bot/src/core.js';
 import { fixConfig, parsePlan, planHash } from '../.github/ai-bot/src/fix-core.js';
 import { prepareFix, generateFix, validateFix, publishFix } from '../.github/ai-bot/src/fix.js';
 const cfg=JSON.parse(await readFile(new URL('../.github/ai-bot/config.json',import.meta.url)));
@@ -13,6 +13,7 @@ const sha='a'.repeat(40),blobSha='b'.repeat(40);
 const source='export const add = (a,b) => a-b;\n';
 const fixed='export const add = (a,b) => a+b;\n';
 const issue={number:2,state:'open',title:'Fix addition',body:'add(2,3) should return 5',labels:[{name:'ai-fix'}]};
+const auditIssue={...issue,title:'このrepoのセキュリティーの監査をして',body:'同梱のセキュリティskillの観点で調査と修正案をお願いします。'};
 const target=issueTarget(issue);
 function bundle(){return {repo:'a/b',branch:'main',cfg,targets:[{...target,sha,fingerprint:fingerprint(target,sha,cfg)}],context:{files:[{path:'src/add.js',content:source}]}};}
 function plan(){return {confidence:'high',summary:'加算を修正します。',changes:[{path:'src/add.js',content:fixed}]};}
@@ -36,6 +37,7 @@ function github({permission='write',prs=[],head=sha,currentIssue=issue,failPR=fa
     }
     if(path==='/repos/a/b')return{private:false,default_branch:'main'};
     if(path.includes('/permission'))return{permission};
+    if(path.endsWith('/issues/comments/55'))return{id:55,body:'/ai-fix',user:{type:'User',login:'owner'},issue_url:'https://api.github.com/repos/a/b/issues/2'};
     if(path.endsWith('/issues/2'))return currentIssue;
     if(path.includes('/git/ref/heads/'))return{object:{sha:head}};
     if(path.includes('/git/trees/'))return{tree:[{path:'src/add.js',type:'blob',mode:'100644',size:Buffer.byteLength(source),sha:blobSha}]};
@@ -50,6 +52,49 @@ async function artifacts({verified=true,hash,changes=plan()}={}){
   await writeFile('.work/fix-plan.json',JSON.stringify({ok:true,plan:changes}));
   await writeFile('.work/fix-verdict.json',JSON.stringify({ok:verified,hash:hash??planHash(changes),sha,commands:cfg.fix.commands,reason:'テスト失敗'}));
 }
+async function auditRequest(env,settings=cfg){
+  await writeFile('.github/ai-bot/config.json',JSON.stringify(settings));
+  await writeFile(env.GITHUB_EVENT_PATH,JSON.stringify({repository:{full_name:'a/b'},action:'created',issue:auditIssue,comment:{id:55,body:'/ai-fix',user:{type:'User',login:'owner'}}}));
+  const commandEnv={...env,GITHUB_EVENT_NAME:'issue_comment',AI_API_KEY:'fixture-key'};
+  const gh=github({currentIssue:auditIssue});await prepareFix(commandEnv,gh);return{commandEnv,gh};
+}
+test('Issue security prompts are detected without treating ordinary security feature bugs as audit requests',()=>{
+  assert.equal(isSecurityAuditRequest(auditIssue),true);
+  assert.equal(isSecurityAuditRequest({title:'セキュリティ監査'}),true);
+  assert.equal(isSecurityAuditRequest({body:'Please run a security audit of this repository.'}),true);
+  for(const title of ['セキュリティ監査が動かない','Fix addition','security audit job fails'])assert.equal(isSecurityAuditRequest({title}),false);
+  assert.equal(auditAllowedPath('.github/ai-bot/src/fix.js',cfg),true);
+  assert.equal(allowedPath('.github/ai-bot/src/fix.js',cfg),false);
+  for(const path of ['.github/ai-bot/config.json','.github/ai-bot/src/private-key.js','.git/config','src/../.env'])assert.equal(auditAllowedPath(path,cfg),false);
+  assert.throws(()=>config({...cfg,securityAudit:{enabled:false,include:['.github/ai-bot/../config.json']}}));
+});
+test('plain /ai-fix runs an Issue-requested security audit and returns a report PR when no code change is justified',()=>fixture(async({env})=>{
+  const {commandEnv,gh}=await auditRequest(env);
+  const b=JSON.parse(await readFile('.work/fix-bundle.json','utf8'));assert.equal(b.securityRequest,true);
+  await generateFix(commandEnv,{tokyo:async input=>{assert.ok(input.includes('Issueで依頼された静的セキュリティ監査'));assert.ok(input.includes('既存防御'));return JSON.stringify({confidence:'low',summary:'取得範囲内では要検証です。',changes:[]});}});
+  await validateFix(commandEnv,{run:async()=>assert.fail('No changes must not execute Docker')});
+  await publishFix(commandEnv,gh);
+  const files=gh.calls.find(c=>c.method==='POST'&&c.path.endsWith('/git/trees')).body.tree;
+  assert.equal(files.length,1);assert.equal(files[0].path,'reports/ai/security-issue-2.md');
+  assert.ok(gh.calls.some(c=>c.method==='POST'&&c.path.endsWith('/issues/2/comments')&&c.body.body.includes('pull/9')));
+}));
+test('an Issue audit still returns a report with fixes disabled, without requiring test commands',()=>fixture(async({env})=>{
+  const disabled={...cfg,fix:{...cfg.fix,enabled:false,commands:[]}};
+  const {commandEnv,gh}=await auditRequest(env,disabled);
+  await generateFix(commandEnv,{tokyo:async()=>JSON.stringify({confidence:'low',summary:'静的な監査結果です。',changes:[]})});
+  await validateFix(commandEnv);await publishFix(commandEnv,gh);
+  assert.ok(gh.calls.some(c=>c.method==='POST'&&c.path.endsWith('/pulls')));
+}));
+test('failed Issue audit verification publishes a report only, and stale Issues cannot publish it',()=>fixture(async({env})=>{
+  const {commandEnv,gh}=await auditRequest(env);
+  await writeFile('.work/fix-plan.json',JSON.stringify({ok:true,plan:plan()}));
+  await writeFile('.work/fix-verdict.json',JSON.stringify({ok:false,code:'VALIDATION',stage:'command',checks:[{argv:['npm','test'],exitCode:1,detail:''}]}));
+  const stale=github({currentIssue:{...auditIssue,body:'Changed'}});await assert.rejects(publishFix(commandEnv,stale));
+  assert.ok(!stale.calls.some(c=>c.method==='POST'&&c.path.endsWith('/pulls')));
+  await publishFix(commandEnv,gh);
+  const files=gh.calls.find(c=>c.method==='POST'&&c.path.endsWith('/git/trees')).body.tree;
+  assert.equal(files.length,1);assert.equal(files[0].path,'reports/ai/security-issue-2.md');assert.ok(files[0].content.includes('"exitCode":1'));
+}));
 test('fix plans cannot escape allowed existing source or rewrite tests/config/secrets',()=>{
   assert.equal(fixConfig(cfg).enabled,true);
   assert.equal(fixConfig({...cfg,fix:undefined}).enabled,false);

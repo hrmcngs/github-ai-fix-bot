@@ -159,3 +159,14 @@ test('update-only is limited to manual investigation routing and does not disabl
   assert.deepEqual(await selectTargets(github(),updateEvent,{...env,GITHUB_EVENT_NAME:'schedule'},{...cfg,mode:'automatic'},'investigate'),[{kind:'dependabot',number:'schedule'}]);
   assert.deepEqual(await selectTargets(github({issues}),{...event,inputs:{operation:'investigate',target:'issue'}},env,cfg,'investigate'),[{kind:'issue',number:'1'}]);
 });
+
+test('automatic audit Issues require opt-in and write permission, unrelated Issues do not call GitHub',async()=>{
+  const opened={repository:{full_name:'a/b'},action:'opened',issue:{number:7,title:'このrepoのセキュリティーの監査をして'}};
+  const issueEnv={...env,GITHUB_EVENT_NAME:'issues'};
+  const enabled={...cfg,securityAudit:{...cfg.securityAudit,enabled:true}};
+  assert.deepEqual(await selectTargets(github(),opened,issueEnv,enabled,'fix'),[{kind:'issue',number:'7'}]);
+  await assert.rejects(selectTargets(github({permission:'read'}),opened,issueEnv,enabled,'fix'),e=>e.code==='BULK_ROLE');
+  for(const [request,settings] of [[opened,cfg],[{...opened,issue:{number:7,title:'Bug in security audit job'}},enabled],[{...opened,issue:{...opened.issue,pull_request:{}}},enabled]]){
+    const gh=github();assert.deepEqual(await selectTargets(gh,request,issueEnv,settings,'fix'),[]);assert.deepEqual(gh.calls,[]);
+  }
+});
