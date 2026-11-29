@@ -3,6 +3,17 @@ import { randomBytes } from 'node:crypto';
 import { SafeError, cleanOutput } from './core.js';
 import { statusCode } from './broker.js';
 
+// Inspect only bounded JSON error codes. Never expose response text or messages.
+async function tokyoError(response){
+  const fallback=response.status===413?'INPUT_LIMIT':[400,422].includes(response.status)?'REQUEST':statusCode(response.status);
+  try{
+    const chunks=[];let size=0;
+    for await(const chunk of response.body||[]){size+=chunk.length;if(size>4096)return fallback;chunks.push(Buffer.from(chunk));}
+    const data=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const code=typeof data.code==='string'?data.code:typeof data.error==='string'?data.error:data.error?.code;
+    const codes={invalid_api_key:'AUTH',api_key_expired:'AUTH',token_expired:'AUTH',invalid_token:'AUTH',unauthorized:'AUTH',quota_exceeded:'LIMIT',rate_limit_exceeded:'LIMIT',context_length_exceeded:'INPUT_LIMIT',input_too_long:'INPUT_LIMIT',payload_too_large:'INPUT_LIMIT'};return Object.hasOwn(codes,code)?codes[code]:fallback;
+  }catch{return fallback;}
+}
 export async function tokyo(text, key, fetcher = fetch, outputLimit = 18000) {
   if (!key) throw new SafeError('AUTH');
   try {
@@ -10,7 +21,7 @@ export async function tokyo(text, key, fetcher = fetch, outputLimit = 18000) {
       method: 'POST', headers: { Accept: 'application/json', Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ input: text, conversation_id: '' }), redirect: 'error', signal: AbortSignal.timeout(90000)
     });
-    if (!response.ok) { await response.body?.cancel(); const error=new SafeError(statusCode(response.status));error.diagnostic=`HTTP_${response.status}`;throw error; }
+    if (!response.ok) { const code=await tokyoError(response);const error=new SafeError(code);error.diagnostic=`HTTP_${response.status}`;throw error; }
     const chunks = []; let size = 0;
     for await (const chunk of response.body) {
       size += chunk.length;

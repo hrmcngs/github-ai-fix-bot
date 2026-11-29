@@ -250,3 +250,12 @@ test('AI generation preserves only allowlisted network diagnostics for Issue rep
     if(diagnostic==='HTTP_503')assert.ok(result.reason.includes('HTTP 503'));
   }
 }));
+
+test('HTTP request rejection remains distinct from network errors through generation and publication',()=>fixture(async({env})=>{
+  await artifacts();
+  await generateFix({...env,AI_API_KEY:'fixture-key'},{tokyo:async()=>{const e=new SafeError('REQUEST');e.diagnostic='HTTP_400';throw e;}});
+  const result=JSON.parse(await readFile('.work/fix-plan.json','utf8'));assert.equal(result.code,'REQUEST');assert.ok(!result.reason.includes('通信に失敗'));assert.ok(result.reason.includes('HTTP 400'));
+  await writeFile('.work/fix-verdict.json',JSON.stringify({ok:false,code:result.code,reason:result.reason}));
+  const gh=github();await assert.rejects(publishFix(env,gh),e=>e.code==='REQUEST');
+  assert.ok(gh.calls.some(c=>c.path.endsWith('/issues/2/comments')&&c.body.body.includes('リクエストを拒否')));
+}));
