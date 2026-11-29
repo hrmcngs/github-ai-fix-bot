@@ -128,24 +128,35 @@ setup_prompt() {
   printf '%s' "$1" >/dev/tty
   IFS= read -r REPLY </dev/tty || return 1
 }
-setup_secret() {
-  set +x
-  local repo=$1 name=$2 value=''
-  printf '%s（空欄なら変更しません。入力は非表示）: ' "$name" >/dev/tty
-  IFS= read -r -s value </dev/tty || return 1
-  printf '\n' >/dev/tty
-  if [[ -n "$value" ]]; then
-    if ! printf '%s' "$value" | gh secret set "$name" --repo "$repo" >/dev/null 2>&1; then
-      unset value
-      printf 'Secretを登録できませんでした。GitHubの設定画面から登録してください。\n'
-      return 1
+setup_secrets() {
+  local repo=$1 provider=$2 names='' name='' registered=false
+  printf '\nAPIキーはGitHubのSecrets画面で登録してください。シェルには入力しません。\n'
+  printf 'https://github.com/%s/settings/secrets/actions\n' "$repo"
+  names=$(gh secret list --repo "$repo" --json name --jq '.[].name' 2>/dev/null) || {
+    printf '登録状況を確認できませんでした。上の画面で確認してください。\n'
+    return 0
+  }
+  for name in TOKYO_AI_API_KEY ANTHROPIC_API_KEY OPENAI_API_KEY; do
+    case "$provider:$name" in
+      tokyo:TOKYO_AI_API_KEY|claude:ANTHROPIC_API_KEY|codex:OPENAI_API_KEY|all:*) ;;
+      *) continue ;;
+    esac
+    if printf '%s\n' "$names" | grep -Fxq "$name"; then
+      printf '%s: 登録済み（変更しません）\n' "$name"
+      registered=true
+    else
+      printf '%s: 未登録\n' "$name"
     fi
-    unset value
-    printf '%s を登録しました。\n' "$name"
+  done
+  if [[ "$provider" == all ]]; then
+    printf '利用するAIのキーだけ登録してください。登録済みAIの回答を統合するため、API利用回数が増えます。\n'
+  fi
+  if [[ "$registered" == false ]]; then
+    printf 'AIの実行前にキーを登録してください。セットアップの再実行は不要です。\n'
   fi
 }
 guided_setup() {
-  local root=$1 repo='' provider='' mode='' secret='' visibility='' defaults='' secret_names='' auto_review=false audit=false
+  local root=$1 repo='' provider='' mode='' visibility='' defaults='' auto_review=false audit=false
   repo=$(cd "$root" && gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null) || fail 'gh auth login を実行してから --setup を再実行してください。'
   [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || fail '導入先を確認できませんでした。'
   printf '\nかんたん設定：%s\n' "$repo"
@@ -153,7 +164,7 @@ guided_setup() {
   [[ "$REPLY" == y || "$REPLY" == Y ]] || { printf '設定を中止しました。\n'; return 1; }
   while :; do
     setup_prompt '使うAI：1) 東京都AI  2) Claude  3) Codex  4) 登録済みAIを全部使う [1]: ' || return 1
-    case "$REPLY" in ''|1) provider=tokyo;secret=TOKYO_AI_API_KEY;break ;; 2) provider=claude;secret=ANTHROPIC_API_KEY;break ;; 3) provider=codex;secret=OPENAI_API_KEY;break ;; 4) provider=all;secret=TOKYO_AI_API_KEY;break ;; esac
+    case "$REPLY" in ''|1) provider=tokyo;break ;; 2) provider=claude;break ;; 3) provider=codex;break ;; 4) provider=all;break ;; esac
   done
   while :; do
     setup_prompt '調査の開始方法：1) コメント・手動のみ  2) ラベル・定期調査も有効 [1]: ' || return 1
@@ -164,12 +175,7 @@ guided_setup() {
   setup_prompt 'ソース更新時と毎日の自動セキュリティ監査PRを有効にしますか？（AI利用枠を消費・要レビュー）[y/N]: ' || return 1
   if [[ "$REPLY" == y || "$REPLY" == Y ]]; then audit=true; fi
   node "$root/.github/ai-bot/src/configure.js" "$root" "$provider" "$mode" "$auto_review" "$audit" || return 1
-  setup_secret "$repo" "$secret" || true
-  if [[ "$provider" == all ]]; then
-    setup_secret "$repo" ANTHROPIC_API_KEY || true
-    setup_secret "$repo" OPENAI_API_KEY || true
-    printf '登録済みAIの回答を統合担当AIへ送信します。最大4回のAPI利用が発生します。\n'
-  fi
+  setup_secrets "$repo" "$provider"
   visibility=$(gh api --hostname github.com "repos/$repo" --jq .private 2>/dev/null) || visibility='unknown'
   if [[ "$visibility" == true ]]; then
     setup_prompt 'privateのIssueと許可したソースの一部を選んだAIへ送信してよいですか？ [y/N]: ' || return 1
@@ -190,10 +196,6 @@ guided_setup() {
   fi
   printf '\n更新用のApp作成・秘密鍵・トークン登録は不要です。導入先へのpush時と5分ごとにBot本体の更新を確認します。\n'
   printf 'Actions定義の更新方法は詳細ガイドを参照してください。\n'
-  secret_names=$(gh secret list --repo "$repo" --json name --jq '.[].name' 2>/dev/null) || secret_names=''
-  if ! printf '%s\n' "$secret_names" | grep -Fxq "$secret"; then
-    printf '未完了：%s の登録を確認できません。試運転前にSecrets画面で登録してください。\n' "$secret"
-  fi
   printf '\n設定ファイル：%s/.github/ai-bot/config.json\n' "$root"
   printf '残り：git diffを確認し、BotファイルをPRでデフォルトブランチへ取り込んでください。\n'
   printf '取り込み後、Issueに /ai-investigate とコメントすると試せます。\n'

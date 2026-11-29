@@ -11,7 +11,7 @@ gh auth login
 curl -fsSL https://raw.githubusercontent.com/hrmcngs/github-ai-fix-bot/main/install.sh | bash -s -- --setup
 ```
 
-AI選択・キーのSecret登録・開始方法・private送信許可・PR作成許可を質問に答えて設定します。更新用のApp作成・秘密鍵・トークン登録は不要です。AIキーは非表示で入力し、Secretsへ直接登録します。既存設定も `--setup` では選択した内容に変更します。
+AI選択・開始方法・private送信許可・PR作成許可を質問に答えて設定します。更新用のApp作成・秘密鍵・トークン登録は不要です。APIキーはシェルに入力せず、表示された導入先のGitHub Secrets画面で登録します。登録済みのキーは変更しません。既存設定も `--setup` では選択した内容に変更します。
 
 最後に `git diff` を確認し、BotファイルをPRでデフォルトブランチへ取り込めば完了です。設定時にプロジェクトのコードやテストは実行しません。`npm test` がない場合は調査のみ有効にします。
 

@@ -8,7 +8,7 @@ GitHub上でIssueやDependabotアラートを調査し、日本語の修正方�
 
 ## かんたん設定
 
-`gh auth login` の後、インストールコマンドの末尾に `| bash -s -- --setup` を指定します。既存Botの更新と再設定は `--upgrade --setup` です。Node.js 22以上と対話できるターミナルが必要です。標準入力がcurlのパイプでも、質問と非表示のキー入力は `/dev/tty` を使います。
+`gh auth login` の後、インストールコマンドの末尾に `| bash -s -- --setup` を指定します。既存Botの更新と再設定は `--upgrade --setup` です。Node.js 22以上と対話できるターミナルが必要です。標準入力がcurlのパイプでも、通常の設定質問は `/dev/tty` を使います。APIキーのシェル入力はありません。選択したAIのSecret名と導入先のSecrets設定リンクを表示し、キーはGitHub上で登録します。登録済みキーは変更しません。
 
 選択したAIと起動方法を設定し、APIキーをGitHub Secretsへ直接登録します。キーの空欄は既存Secretを保持します。Secret不足や権限不足は設定画面で確認してください。private送信は明示的な同意時のみ許可します。PR作成許可はGitHubではレビュー承認許可と共通のスイッチなので、別途確認します。Botはレビュー承認しません。
 
