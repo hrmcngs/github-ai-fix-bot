@@ -238,3 +238,11 @@ test('AI attribution uses the selected configuration and never invents a resolve
   const body=comment({ok:true,provider:'claude',text:'result'},target,'',{...cfg,provider:'claude'});
   assert.match(body,/AI: Claude Code \/ 指定モデル: `sonnet`/);
 });
+
+test('Tokyo failures expose only safe categories, never raw transport or response text',async()=>{
+  const key='fixture-key';
+  await assert.rejects(tokyo('x',key,async()=>new Response('private upstream body',{status:503})),e=>e.code==='NETWORK'&&e.diagnostic==='HTTP_503'&&!e.message.includes('private'));
+  for(const [cause,diagnostic]of [['ENOTFOUND','DNS'],['CERT_HAS_EXPIRED','TLS'],['UND_ERR_CONNECT_TIMEOUT','TIMEOUT'],['ECONNRESET','CONNECTION']]){
+    await assert.rejects(tokyo('x',key,async()=>{throw new Error('secret transport message',{cause:{code:cause}});}),e=>e.code==='NETWORK'&&e.diagnostic===diagnostic&&!e.message.includes('secret'));
+  }
+});

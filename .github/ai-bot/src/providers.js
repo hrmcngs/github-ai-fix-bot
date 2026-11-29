@@ -10,7 +10,7 @@ export async function tokyo(text, key, fetcher = fetch, outputLimit = 18000) {
       method: 'POST', headers: { Accept: 'application/json', Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ input: text, conversation_id: '' }), redirect: 'error', signal: AbortSignal.timeout(90000)
     });
-    if (!response.ok) { await response.body?.cancel(); throw new SafeError(statusCode(response.status)); }
+    if (!response.ok) { await response.body?.cancel(); const error=new SafeError(statusCode(response.status));error.diagnostic=`HTTP_${response.status}`;throw error; }
     const chunks = []; let size = 0;
     for await (const chunk of response.body) {
       size += chunk.length;
@@ -20,7 +20,15 @@ export async function tokyo(text, key, fetcher = fetch, outputLimit = 18000) {
     const body = Buffer.concat(chunks).toString('utf8');
     let data; try { data = JSON.parse(body); } catch { throw new SafeError('OUTPUT'); }
     return cleanOutput(data.message, [key], outputLimit);
-  } catch (error) { throw error instanceof SafeError ? error : new SafeError('NETWORK'); }
+  } catch (error) {
+    if(error instanceof SafeError)throw error;
+    const failure=new SafeError('NETWORK'),code=error?.cause?.code||error?.code;
+    if(['TimeoutError','AbortError'].includes(error?.name)||['ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT'].includes(code))failure.diagnostic='TIMEOUT';
+    else if(['ENOTFOUND','EAI_AGAIN'].includes(code))failure.diagnostic='DNS';
+    else if(['CERT_HAS_EXPIRED','UNABLE_TO_VERIFY_LEAF_SIGNATURE','DEPTH_ZERO_SELF_SIGNED_CERT','ERR_TLS_CERT_ALTNAME_INVALID'].includes(code))failure.diagnostic='TLS';
+    else if(['ECONNRESET','ECONNREFUSED','UND_ERR_SOCKET'].includes(code))failure.diagnostic='CONNECTION';
+    throw failure;
+  }
 }
 export function command(args, { input, env = {}, timeout = 300000 } = {}) {
   return new Promise((resolve, reject) => {
