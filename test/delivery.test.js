@@ -13,6 +13,7 @@ function fixture(name='owner/private-destination'){
   const blobs=new Map(Object.values(contents).map(content=>[hash(content),content]));
   const tree=Object.entries(contents).map(([path,content])=>({path,type:'blob',mode:'100644',sha:hash(content),size:Buffer.byteLength(content)}));
   const source={request:async path=>{
+    if(path===`/commits/${latest}`)return{sha:latest,commit:{message:'fix: source update\n\nOriginal details\n- preserved'}};
     if(path===`/git/trees/${latest}?recursive=1`)return{tree};
     if(path.startsWith('/git/blobs/'))return{encoding:'base64',content:Buffer.from(blobs.get(path.split('/').at(-1))).toString('base64')};
     throw new Error('Unexpected source route');
@@ -82,7 +83,9 @@ test('full App delivery proposes managed Bot and workflow files without default-
   assert.ok(files.some(file=>file.path===f.workflow));assert.ok(files.some(file=>file.path===STATE));
   assert.ok(!files.some(file=>file.path==='.github/ai-bot/config.json'));
   const branch=writes.find(c=>c.path.endsWith('/git/refs')).body.ref;assert.match(branch,/^refs\/heads\/ai-update\/bot-/);
-  const body=writes.find(c=>c.path.endsWith('/pulls')).body.body;
+  const proposal=writes.find(c=>c.path.endsWith('/pulls')).body;
+  assert.equal(proposal.title,'fix: source update');assert.ok(proposal.body.includes('fix: source update\n\nOriginal details\n- preserved'));
+  const body=proposal.body;
   assert.ok(body.startsWith(`<!-- ai-bot-update-pr:${latest}:runtime -->\n<!-- ai-bot-app-scope:full -->\n`));
   assert.ok(!f.current.calls.some(c=>c.method==='PATCH'||c.path.endsWith('/merge')));
 });
