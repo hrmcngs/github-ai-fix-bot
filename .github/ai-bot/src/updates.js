@@ -239,13 +239,13 @@ export async function applyUpdate(gh,writer,event,env,state,source=new Upstream(
   const base=ref.object?.sha;if(!sha(base))throw new SafeError('ACCESS');
   if(env.GITHUB_SHA&&env.GITHUB_SHA!==base)throw new SafeError('STALE');
   const files=await updateFiles(gh,state,latest,source,base);
+  const commitDetails=await updateCommitDetails(source,auth.commit);
   const fresh=await authorizeRequest(gh,event,env);
   const freshRef=await gh.request(gh.path(`/git/ref/heads/${encodeURIComponent(auth.branch)}`));
   if(fresh.commit!==auth.commit||freshRef.object?.sha!==base)throw new SafeError('STALE');
   if(scope==='runtime'&&Object.entries(latest.files).every(([path,hash])=>state.files[path]===hash)&&Object.keys(state.files).length===Object.keys(latest.files).length){await notify('Bot本体の更新はありません。Actions定義の変更は手動更新の対象です。');return;}
   const id=createHash('sha256').update(auth.commit+(scope==='runtime'?':runtime':'')).digest('hex');
   const workflowNote=scope==='runtime'?`\n\n更新範囲: Bot本体のみ（GITHUB_TOKENを使用）。Actions定義は変更していません。${latest.manualWorkflows.length?'\n手動更新が必要なActions定義:\n'+latest.manualWorkflows.map(path=>'- '+path).join('\n'):' 現在、Actions定義の更新差分はありません。'}\nActions定義の変更に依存する新機能は、手動更新するまで利用できない場合があります。導入記録のコミットSHAは本体の配布元を示し、全ファイルの一括更新を意味しません。`:'';
-  const commitDetails=await updateCommitDetails(source,auth.commit);
   await createLinkedProposal(writer,{kind:'update',issue:auth.number,runId:env.GITHUB_RUN_ID,sha:base,id,base:auth.branch,title:commitDetails.title,body:`${marker}\n${auth.number?`Refs #${auth.number}\n`:''}\n${commitDetails.details}\n\n[配布元の変更](https://github.com/${SOURCE}/compare/${state.commit}...${auth.commit})\n\nAI使用: なし（配布元ファイルの更新）。\n\nBot専用ファイルを更新します。設定とAPIキーは保持します。取得ファイルのGit blobハッシュと更新対象の導入済みファイルの一致を検査しました。${workflowNote}上流コード・コマンド・インストーラーは実行していません。更新PRの差分とCIを人間がレビューしてください。自動マージは行いません。`,files,notify:pr=>notify(`更新PRを ${proposalLink(gh,pr.number)} に作成しました。差分とCIを確認してからマージしてください。`)});
 }
 export async function loadInstallation(gh,event,env,action){
