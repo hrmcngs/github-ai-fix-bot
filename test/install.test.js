@@ -199,3 +199,15 @@ test('uninstall does not need downloads and refuses incompatible installation op
   await access(join(root,'.github/ai-bot/installation.json'));
   assert.equal(run({FAIL_DOWNLOAD:'.github/ai-bot/src/core.js'},['--uninstall']).status,0);
 }));
+
+test('guided setup checks Secret names without reading or writing API keys and links the actual repository',()=>{
+  const helper=script.slice(script.indexOf('setup_secrets() {'),script.indexOf('guided_setup() {'));
+  assert.ok(helper.includes('gh secret list'));assert.ok(!script.includes('gh secret set'));assert.ok(!script.includes('read -r -s'));
+  for(const names of ['', 'TOKYO_AI_API_KEY']){
+    const result=spawnSync('bash',['-s','--','someone/another-repo','tokyo'],{input:'gh() { printf "%s\\n" "$SETUP_SECRET_NAMES"; }\n'+helper+'\nsetup_secrets "$1" "$2"\n',encoding:'utf8',env:{...process.env,SETUP_SECRET_NAMES:names}});
+    assert.equal(result.status,0,result.stderr);
+    assert.ok(result.stdout.includes('https://github.com/someone/another-repo/settings/secrets/actions'));
+    assert.ok(result.stdout.includes('TOKYO_AI_API_KEY'));
+    assert.ok(!result.stdout.includes('ANTHROPIC_API_KEY'));
+  }
+});
