@@ -287,7 +287,7 @@ test('automatic runtime detection and PR creation need no AI secrets, provider c
     const pr=f.gh.calls.find(c=>c.method==='POST'&&c.p.endsWith('/pulls'));assert.ok(pr);
     assert.match(pr.body.body,/AI使用: なし/);
     await assert.rejects(readFile('.github/ai-bot/config.json'),e=>e.code==='ENOENT');
-    assert.ok(f.source.calls.every(p=>/^\/(commits\/main|git\/(trees|blobs)\/[a-f0-9]{40})/.test(p)));
+    assert.ok(f.source.calls.every(p=>p===`/commits/${latest}`||/^\/(commits\/main|git\/(trees|blobs)\/[a-f0-9]{40})/.test(p)));
   }finally{process.chdir(original);await rm(dir,{recursive:true,force:true});}
 });
 test('update workflows do not receive AI keys and update-only bypasses investigation selection',async()=>{
