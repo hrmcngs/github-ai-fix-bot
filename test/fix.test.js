@@ -238,3 +238,15 @@ test('legacy failed-generation artifacts without a code do not become test failu
   await writeFile('.work/fix-verdict.json',JSON.stringify({ok:false,reason:'AIから有効な調査結果を取得できませんでした。'}));
   await assert.rejects(publishFix(env,github()),e=>e.code==='OUTPUT'&&e.phase==='generation');
 }));
+
+test('AI generation preserves only allowlisted network diagnostics for Issue replies',()=>fixture(async({env})=>{
+  await artifacts();
+  for(const diagnostic of ['HTTP_503','TIMEOUT','secret-value']){
+    await generateFix({...env,AI_API_KEY:'fixture-key'},{tokyo:async()=>{const e=new SafeError('NETWORK');e.diagnostic=diagnostic;throw e;}});
+    const result=JSON.parse(await readFile('.work/fix-plan.json','utf8'));
+    assert.equal(result.code,'NETWORK');
+    assert.equal(result.diagnostic,diagnostic==='secret-value'?undefined:diagnostic);
+    assert.ok(!JSON.stringify(result).includes('secret-value'));
+    if(diagnostic==='HTTP_503')assert.ok(result.reason.includes('HTTP 503'));
+  }
+}));

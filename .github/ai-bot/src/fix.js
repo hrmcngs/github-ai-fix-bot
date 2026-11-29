@@ -35,9 +35,15 @@ async function json(file, limit=1000000) {
 async function save(file,data) { await mkdir('.work',{recursive:true});await writeFile(file,JSON.stringify(data),{mode:0o600}); }
 async function summary(text,env) { if(env.GITHUB_STEP_SUMMARY)await appendFile(env.GITHUB_STEP_SUMMARY,`${text}\n\n`); }
 const generationCode=code=>['AUTH','LIMIT','NETWORK','RUNTIME','CONFIG','OUTPUT','INTERNAL'].includes(code)?code:'OUTPUT';
-function generationFailure(code){const error=new SafeError(generationCode(code));error.phase='generation';return error;}
+function generationFailure(code,diagnostic){const error=new SafeError(generationCode(code));error.phase='generation';if(typeof diagnostic==='string'&&/^(?:HTTP_[45]\d{2}|TIMEOUT|DNS|TLS|CONNECTION)$/.test(diagnostic))error.diagnostic=diagnostic;return error;}
 function safeReason(error) {
-  const text=error instanceof SafeError && error.validation ? validationFailure(error.validation) : reasons[error?.code] || messages[error?.code] || instructions;
+  let text=error instanceof SafeError && error.validation ? validationFailure(error.validation) : reasons[error?.code] || messages[error?.code] || instructions;
+  if(error instanceof SafeError&&error.phase==='generation'){
+    const detail={TIMEOUT:'AI APIからの応答待ちがタイムアウトしました。',DNS:'AI APIの名前解決（DNS）に失敗しました。',TLS:'AI APIの証明書検証（TLS）に失敗しました。',CONNECTION:'AI APIへの接続が拒否または切断されました。'}[error.diagnostic];
+    if(detail)text+='\n\n'+detail;
+    else if(/^HTTP_[45]\d{2}$/.test(error.diagnostic||''))text+=`\n\nAI APIがHTTP ${error.diagnostic.slice(5)}を返しました。`;
+    if(error.code==='NETWORK')text+='\n同じIssueに新しい /ai-fix コメントを送ると再実行できます。APIが処理済みの可能性があるため、自動で再送はしません。';
+  }
   return error instanceof SafeError && error.phase==='generation' ? `修正案の生成に失敗しました。構文チェック・テストは実行していません。\n\n${text}` : text;
 }
 function bundleValid(bundle,env) {
@@ -111,7 +117,7 @@ export async function generateFix(env=process.env,providers={tokyo,agent}) {
     if(bundle.securityRequest&&bundle.cfg.fix?.enabled!==true&&plan.changes.length)throw new SafeError('OUTPUT');
     await save('.work/fix-plan.json',{ok:true,plan});
     if(plan.changes.length && env.GITHUB_OUTPUT)await appendFile(env.GITHUB_OUTPUT,'has-changes=true\n');
-  }catch(error){const failure=generationFailure(error instanceof SafeError?error.code:'INTERNAL');await save('.work/fix-plan.json',{ok:false,code:failure.code,reason:safeReason(failure)});}
+  }catch(error){const failure=generationFailure(error instanceof SafeError?error.code:'INTERNAL',error instanceof SafeError?error.diagnostic:undefined);await save('.work/fix-plan.json',{ok:false,code:failure.code,...(failure.diagnostic?{diagnostic:failure.diagnostic}:{}),reason:safeReason(failure)});}
 }
 export async function validateFix(env=process.env,{run=command,git=exec}={}) {
   const bundle=await json('.work/fix-bundle.json');bundleValid(bundle,env);
@@ -197,7 +203,7 @@ export async function publishFix(env=process.env,ghArg) {
     await failure(reason);
     // Abstaining is an expected outcome, not a test failure. Verify the empty plan again.
     if(result.ok && verdict.code==='NO_CHANGES' && parsePlan(result.plan,bundle).changes.length===0)return;
-    const error=!result.ok?generationFailure(result.code??verdict.code):new SafeError(verdict.code==='DEPENDENCIES'?'DEPENDENCIES':'VALIDATION');
+    const error=!result.ok?generationFailure(result.code??verdict.code,result.diagnostic):new SafeError(verdict.code==='DEPENDENCIES'?'DEPENDENCIES':'VALIDATION');
     if(result.ok && verdict.stage && Array.isArray(verdict.checks)){
       try{error.validation=validationResult(JSON.stringify({version:1,ok:false,stage:verdict.stage,checks:verdict.checks}),parsePlan(result.plan,bundle),settings.commands);}catch{}
     }
